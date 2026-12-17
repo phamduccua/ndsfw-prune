@@ -41,22 +41,38 @@ print('HF user:', whoami(token=os.environ['HF_TOKEN'])['name'])
 
 
 FAST_CIFAR = code('''
-# Fast CIFAR download: 16 parallel connections (cs.toronto.edu is slow per connection).
-# torchvision verifies the official md5 afterwards, so the file is checked exactly as with its own downloader.
-import os, subprocess
+# CIFAR archives. Order: local file -> cached copy in YOUR private HF repo (seconds) -> cs.toronto.edu with aria2c
+# (only the very first time; the original archive is then cached in HF_REPO/data_cache/). torchvision verifies the
+# official md5 of the archive in every case, so the data are exactly the official files.
+import os, shutil, subprocess
+from huggingface_hub import HfApi, hf_hub_download
 URLS = {"cifar10": "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz",
         "cifar100": "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"}
-os.makedirs("/content/data/torchdata", exist_ok=True)
-if subprocess.run("which aria2c", shell=True, capture_output=True).returncode != 0:
-    !apt-get -qq install -y aria2 > /dev/null
+D = "/content/data/torchdata"
+os.makedirs(D, exist_ok=True)
+api = HfApi(token=os.environ["HF_TOKEN"])
+api.create_repo(HF_REPO, private=True, exist_ok=True)
 for name in CIFAR:
-    f = "/content/data/torchdata/" + URLS[name].rsplit("/", 1)[1]
-    if not os.path.exists(f):
-        !aria2c -q -x 16 -s 16 -k 1M -d /content/data/torchdata {URLS[name]}
+    arch = URLS[name].rsplit("/", 1)[1]
+    f = os.path.join(D, arch)
+    if not os.path.exists(f) or os.path.exists(f + ".aria2"):
+        try:
+            shutil.copy2(hf_hub_download(HF_REPO, f"data_cache/{arch}", token=api.token), f)
+            print(f"{name}: copied from {HF_REPO}/data_cache (cached)", flush=True)
+        except Exception:
+            if subprocess.run("which aria2c", shell=True, capture_output=True).returncode != 0:
+                !apt-get -qq install -y aria2 > /dev/null
+            print(f"{name}: first download from cs.toronto.edu (aria2c, progress every 10 s; the server is flaky, "
+                  f"stalls are retried) ...", flush=True)
+            !aria2c -c -x 16 -s 16 -k 1M --file-allocation=none --summary-interval=10 --console-log-level=warn --download-result=hide --timeout=30 --max-tries=0 --retry-wait=5 -d {D} {URLS[name]}
 import torchvision
 for name in CIFAR:
     cls = torchvision.datasets.CIFAR10 if name == "cifar10" else torchvision.datasets.CIFAR100
-    cls("/content/data/torchdata", train=True, download=True); cls("/content/data/torchdata", train=False, download=True)
+    cls(D, train=True, download=True); cls(D, train=False, download=True)     # md5-checked
+    arch = URLS[name].rsplit("/", 1)[1]
+    if not any(x == f"data_cache/{arch}" for x in api.list_repo_files(HF_REPO)):
+        api.upload_file(path_or_fileobj=os.path.join(D, arch), path_in_repo=f"data_cache/{arch}", repo_id=HF_REPO)
+        print(f"{name}: cached in {HF_REPO}/data_cache/{arch} for the next sessions", flush=True)
 print("CIFAR ready:", CIFAR)
 ''')
 
