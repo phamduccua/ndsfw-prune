@@ -1,0 +1,10 @@
+runs/
+data/
+*.pt
+*.pth
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.env
+work/
+third_party/

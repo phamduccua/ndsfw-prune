@@ -1,0 +1,9 @@
+torch>=2.1
+torchvision>=0.16
+numpy
+pyyaml
+huggingface_hub>=0.24
+torch-pruning>=1.3      # only for FLOPs/params counting identical to the DepGraph paper
+pyarrow                 # only for scripts/prepare_imagenet_hf.py
+h5py                    # only to load ResRep checkpoints (init_format: resrep_hdf5)
+pytest

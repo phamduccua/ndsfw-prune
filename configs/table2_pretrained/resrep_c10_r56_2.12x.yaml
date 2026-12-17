@@ -1,0 +1,25 @@
+# PAIR: ResRep (ICCV'21, official code) -- ResNet-56 / CIFAR-10, flops_target 0.471 (2.12x).
+# Same start: ResRep's own base model (ResRep/src56_train/finish.hdf5, 93.75% in our reproduction), loaded with the
+# exact name mapping (ndsfw/convert.py, verified 93.75% after conversion). Same data pipeline: Pad4+RandomCrop32+flip,
+# Normalize(0.5, 0.5). Same budget/recipe: 480 epochs, batch 64, SGD m=0.9 (no Nesterov), cosine lr 0.01 -> 0,
+# wd 1e-4, no warmup. ResRep, like ND-SFW, prunes only the internal channels of each block.
+# TODO after ResRep finishes: replace keep by target_macs = MACs of ResRep's final pruned model.
+table: table2_pretrained
+pair: resrep
+dataset: cifar10
+arch: resnet56
+method: ndsfw
+pretrained: 0
+init_ckpt: work/baselines/resrep/resrep_c10_r56_2.12x_s{seed}/src56_train/finish.hdf5   # written by bench.runners.resrep (same seed)
+init_format: resrep_hdf5
+data_norm: half
+epochs: 480
+batch_size: 64
+optimizer: sgd
+lr: 0.01
+lr_schedule: cosine
+weight_decay: 1.0e-4
+nesterov: 0
+keep: 0.471
+prune_start: 5
+prune_end: 100

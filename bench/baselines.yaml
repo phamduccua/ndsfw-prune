@@ -1,0 +1,61 @@
+# Official code + protocol of every reproduced baseline. `cmd` is run from the repo root of the baseline.
+depgraph:
+  paper: "Fang et al., DepGraph: Towards Any Structural Pruning, CVPR 2023"
+  repo: https://github.com/VainF/Torch-Pruning
+  commit: 14600cf
+  patches: ["reproduce/main.py: persistent_workers=True (Windows spawn MemoryError; no effect on Linux semantics)",
+            "shims/: imp stub + numpy aliases (Python 3.12 / numpy>=1.24)"]
+  note: "reproduce/readme.md omits --finetune; the official logs finetune 100 epochs -> we pass --finetune"
+  runs:
+    depgraph_c10_r56_2.11x:
+      cwd: reproduce
+      cmd: python main.py --mode prune --model resnet56 --batch-size 128 --restore pretrained/cifar10_resnet56.pth --dataset cifar10 --method group_sl --speed-up 2.11 --global-pruning --reg 5e-4 --finetune --dataroot {data_root} --output-dir runs_s{seed}_2.11x
+      parse: bench/parse_depgraph.py
+    depgraph_c10_r56_2.55x:
+      cwd: reproduce
+      cmd: python main.py --mode prune --model resnet56 --batch-size 128 --restore pretrained/cifar10_resnet56.pth --dataset cifar10 --method group_sl --speed-up 2.55 --global-pruning --reg 5e-4 --finetune --dataroot {data_root} --output-dir runs_s{seed}_2.55x
+      parse: bench/parse_depgraph.py
+    depgraph_c100_vgg19_8.84x:
+      cwd: reproduce
+      cmd: python main.py --mode prune --model vgg19 --batch-size 128 --restore pretrained/cifar100_vgg19.pth --dataset cifar100 --method group_sl --speed-up 8.84 --global-pruning --reg 5e-4 --finetune --dataroot {data_root} --output-dir runs_s{seed}_8.84x
+      parse: bench/parse_depgraph.py
+  runner: bench/runners/depgraph.py
+  seed_note: "main.py has no --seed flag; repeated runs differ by torch's default RNG (document as such)"
+resrep:
+  paper: "Ding et al., ResRep: Lossless CNN Pruning via Decoupling Remembering and Forgetting, ICCV 2021"
+  repo: https://github.com/DingXiaoH/ResRep
+  commit: a3567a1
+  patches: ["utils/misc.py: .view(-1) -> .reshape(-1) (torch>=1.13)", "shims/: imp stub + numpy aliases"]
+  runs:
+    resrep_c10_r56_2.12x:
+      cwd: .
+      cmd: "python train_base_model.py -a src56 && python rr/exp_resrep.py -a src56   (resume: -c continue)"
+      parse: bench/parse_resrep.py
+  runner: bench/runners/resrep.py
+halp:
+  paper: "Shen et al., Structural Pruning via Latency-Saliency Knapsack, NeurIPS 2022"
+  repo: https://github.com/NVlabs/HALP
+  commit: dfee297
+  license: "NVIDIA non-commercial (research/evaluation only)"
+  requires: "torch 1.4 + APEX (Dockerfile provided), pretrained model_ckpt/resnet50_full.pth and LUT/rn50_titanv_cudnn_batch256.pkl from the authors' Google Drive, ImageNet"
+  runs:
+    halp_in_r50_55:
+      cwd: .
+      cmd: python multiproc.py --nproc_per_node 8 main.py --exp configs/exp_configs/rn50_imagenet_prune.yaml --pretrained model_ckpt/resnet50_full.pth
+      parse: manual (bench/make_result.py) -- output format to be checked on the first run
+  caveat: "budget is latency on a TitanV LUT; our hardware differs, the LUT is used as provided (same as the paper)"
+  official_code_issue: "step() zeroes grads every micro-batch -> optimizer_batch_size accumulation is ineffective; we use a real global batch of 1024"
+  runner: bench/runners/halp.py
+ato:
+  paper: "Wu et al., Auto-Train-Once: Controller Network Guided Automatic Network Pruning from Scratch, CVPR 2024"
+  repo: https://github.com/xidongwu/AutoTrainOnce
+  commit: f0ebc5b
+  license: "not stated in the repository"
+  runs:
+    ato_in_r50:
+      cwd: .
+      cmd: python -u main.py --arch resnet50 --workers 16 --stage train-gate --weight-decay 5e-2 --mix_up True --p {p} --batch-size 1024 --lr 1e-3 --opt_name ADAMW --gates 2 --epoch 245 --start_epoch_hyper 25 --start_epoch_gl 50 --lmd 0 --grad_mul 5 --reg_w 4.0 /data/imagenet
+      parse: manual (bench/make_result.py)
+  caveat: "README gives p=0.193 for 71.2% FLOPs reduction; p for 55.2% derived the same way (bench/runners/ato.py); no CIFAR code"
+  missing_in_official_repo: ["imgnet_models/imgnet_utils.py", "imgnet_models/mobilentv2.py", "imgnet_models/mobilenetv3.py", "imgnet_models/sampler.py"]
+  runner: bench/runners/ato.py

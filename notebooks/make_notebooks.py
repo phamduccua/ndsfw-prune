@@ -1,0 +1,180 @@
+"""Generate the Colab notebooks (run: python notebooks/make_notebooks.py). Every notebook:
+  1. clones/updates this repo and installs requirements,
+  2. reads HF_TOKEN from Colab secrets,
+  3. runs ONE method for a list of seeds; everything (logs, checkpoints, results) is mirrored to the private HF
+     repo, so re-running all cells after a runtime reset resumes where it stopped and skips finished seeds.
+"""
+import json
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def md(s):
+    return {'cell_type': 'markdown', 'metadata': {}, 'source': s.strip('\n').splitlines(True)}
+
+
+def code(s):
+    return {'cell_type': 'code', 'metadata': {}, 'execution_count': None, 'outputs': [],
+            'source': s.strip('\n').splitlines(True)}
+
+
+SETUP = [
+    code('''
+!nvidia-smi --query-gpu=name,memory.total --format=csv
+!df -h /content | tail -1
+'''),
+    code('''
+import os
+if not os.path.exists('/content/ndsfw-prune'):
+    !git clone -q {REPO_URL} /content/ndsfw-prune
+else:
+    !git -C /content/ndsfw-prune pull -q
+%cd /content/ndsfw-prune
+!pip -q install -r requirements.txt
+from google.colab import userdata
+os.environ['HF_TOKEN'] = userdata.get('HF_TOKEN')
+from huggingface_hub import whoami
+print('HF user:', whoami(token=os.environ['HF_TOKEN'])['name'])
+'''),
+]
+
+
+PARAMS_COMMON = '''REPO_URL = "https://github.com/<your-github-user>/ndsfw-prune.git"
+HF_REPO  = "phamcua/ndsfw-runs"          # private model repo (created automatically)
+'''
+
+NOTEBOOKS = {
+    '01_ndsfw.ipynb': dict(
+        title='ND-SFW (ours): all configs of both tables',
+        intro='Runs `ndsfw.train` for each (config, seed). Configs: `configs/table1_scratch/*`, '
+              '`configs/table2_pretrained/*`. Paired baselines must use the same seeds.',
+        params=PARAMS_COMMON + '''CONFIGS  = ["configs/table2_pretrained/depgraph_c10_r56_2.11x.yaml",
+            "configs/table2_pretrained/depgraph_c10_r56_2.55x.yaml"]
+SEEDS    = [0, 1, 2]
+EXTRA    = ""                                   # extra CLI overrides for ndsfw.train
+IMAGENET_DIR = "/content/imagenet"
+''',
+        imagenet='any("_in_" in c for c in CONFIGS)',
+        run='''
+import yaml
+from huggingface_hub import hf_hub_download
+for cfg in CONFIGS:
+    c = yaml.safe_load(open(cfg))
+    data = f"--data_root {IMAGENET_DIR}" if c["dataset"] == "imagenet" else "--data_root /content/data/torchdata"
+    for s in SEEDS:
+        init = ""
+        if c.get("pair") == "resrep":   # start from the base model trained by ResRep with the SAME seed
+            init = "--init_ckpt " + hf_hub_download(HF_REPO, f"baselines/resrep/resrep_c10_r56_2.12x_s{s}/src56_train/finish.hdf5",
+                                                    token=os.environ["HF_TOKEN"])
+        print(f"===== {cfg}  seed {s}")
+        !python -u -m ndsfw.train --config {cfg} --seed {s} --hub_repo {HF_REPO} --out_dir /content/runs {data} {init} {EXTRA}
+'''),
+    '02_depgraph.ipynb': dict(
+        title='DepGraph (CVPR 2023): official Torch-Pruning code',
+        intro='Settings: `c10_r56_2.11x`, `c10_r56_2.55x`, `c100_vgg19_8.84x`. About 200 epochs of ResNet-56 per run.',
+        params=PARAMS_COMMON + '''SETTINGS = ["c10_r56_2.11x", "c10_r56_2.55x"]
+SEEDS    = [0, 1, 2]
+''',
+        run='''
+for st in SETTINGS:
+    for s in SEEDS:
+        print(f"===== DepGraph {st} seed {s}")
+        !python -u -m bench.runners.depgraph --setting {st} --seed {s} --data_root /content/data --work /content/work --hub_repo {HF_REPO}
+'''),
+    '03_resrep.ipynb': dict(
+        title='ResRep (ICCV 2021): official code (base model 240 ep + ResRep 480 ep)',
+        intro='Each seed trains its own base model first (needed: the ND-SFW pair starts from it). '
+              'After a seed is done, its base model is at `baselines/resrep/resrep_c10_r56_2.12x_s<seed>/src56_train/'
+              'finish.hdf5` in the HF repo; pass it to the ND-SFW pair with `--init_ckpt`.',
+        params=PARAMS_COMMON + '''SEEDS = [0, 1, 2]
+''',
+        run='''
+for s in SEEDS:
+    print(f"===== ResRep seed {s}")
+    !python -u -m bench.runners.resrep --seed {s} --data_root /content/data --work /content/work --hub_repo {HF_REPO}
+'''),
+    '04_ato_imagenet.ipynb': dict(
+        title='ATO (CVPR 2024): official code, ResNet-50 / ImageNet from scratch (Table 1)',
+        intro='245 epochs at global batch 1024 (DataParallel over all GPUs). **Very long**: expect many Colab '
+              'sessions; the per-epoch resume patch makes that possible. A single 40 GB A100 is probably not '
+              'enough memory for batch 1024 in fp32.',
+        params=PARAMS_COMMON + '''SETTINGS = ["in_r50_55.2"]
+SEEDS    = [0]
+IMAGENET_DIR = "/content/imagenet"
+''',
+        imagenet='True',
+        run='''
+for st in SETTINGS:
+    for s in SEEDS:
+        !python -u -m bench.runners.ato --setting {st} --seed {s} --data_root {IMAGENET_DIR} --work /content/work --hub_repo {HF_REPO}
+'''),
+    '05_halp_imagenet.ipynb': dict(
+        title='HALP (NeurIPS 2022): official code, ResNet-50 / ImageNet (Table 2)',
+        intro='90 epochs, global batch 1024 without gradient accumulation (see bench/runners/halp.py). '
+              'Needs two files from the authors\' Google Drive that Drive refuses to serve to scripts: download '
+              '`resnet50_full.pth` and `rn50_titanv_cudnn_batch256.pkl` in a browser and upload them once to your HF '
+              'repo under `halp_assets/` (the runner fetches them from there).',
+        params=PARAMS_COMMON + '''SETTINGS = ["in_r50_55"]
+SEEDS    = [0]
+IMAGENET_DIR = "/content/imagenet"
+''',
+        imagenet='True',
+        run='''
+for st in SETTINGS:
+    for s in SEEDS:
+        !python -u -m bench.runners.halp --setting {st} --seed {s} --data_root {IMAGENET_DIR} --work /content/work --hub_repo {HF_REPO}
+'''),
+}
+
+
+def build(name, d):
+    cells = [md(f'# {d["title"]}\n\n{d["intro"]}\n\n**Setup once:** Colab → Secrets → `HF_TOKEN` (write access); '
+                'Runtime → A100 GPU. **After a disconnect:** re-run all cells (finished seeds are skipped, '
+                'interrupted ones resume from the Hugging Face copy).'),
+             code('# ======================= edit here =======================\n' + d['params'] +
+                  '# =========================================================')] + SETUP
+    if d.get('imagenet'):
+        cells.append(code('# ImageNet-1k -> local ImageFolder (gated HF dataset ILSVRC/imagenet-1k must be accepted; '
+                          '~150 GB disk; resumable)\n'
+                          f'if {d["imagenet"]}:\n'
+                          '    !python scripts/prepare_imagenet_hf.py --out {IMAGENET_DIR} --tmp /content/hf_tmp'))
+    cells.append(code(d['run']))
+    return cells
+
+
+TABLES = [
+    md('# Build the comparison tables from everything stored in the HF repo\n\n'
+       'Downloads every `*/final.json` (ND-SFW), `bench_results/*.json` (baselines) and `bench_latency/*.json`, then '
+       'runs `bench/collect.py`.'),
+    code('# ======================= edit here =======================\n' + PARAMS_COMMON +
+         '# ========================================================='),
+] + SETUP + [
+    code('''
+from huggingface_hub import snapshot_download
+local = snapshot_download(HF_REPO, allow_patterns=["*/final.json", "bench_results/*", "bench_latency/*"],
+                          local_dir="/content/hub_results", token=os.environ["HF_TOKEN"])
+!mkdir -p bench/results/latency
+!cp -n /content/hub_results/bench_results/*.json bench/results/ 2>/dev/null; cp -n /content/hub_results/bench_latency/*.json bench/results/latency/ 2>/dev/null; true
+!python bench/collect.py --runs /content/hub_results --out /content/TABLES.md
+'''),
+    code('''
+from IPython.display import Markdown, display
+display(Markdown(open("/content/TABLES.md").read()))
+'''),
+]
+
+
+def write(name, cells):
+    nb = {'cells': cells, 'metadata': {'accelerator': 'GPU', 'colab': {'gpuType': 'A100', 'provenance': []},
+                                       'kernelspec': {'display_name': 'Python 3', 'name': 'python3'},
+                                       'language_info': {'name': 'python'}}, 'nbformat': 4, 'nbformat_minor': 0}
+    with open(os.path.join(HERE, name), 'w', encoding='utf-8') as f:
+        json.dump(nb, f, indent=1)
+    print('wrote', name)
+
+
+if __name__ == '__main__':
+    for n, d in NOTEBOOKS.items():
+        write(n, build(n, d))
+    write('10_tables.ipynb', TABLES)

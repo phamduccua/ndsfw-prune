@@ -1,0 +1,33 @@
+# PAIR: HALP (NeurIPS'22, official code) -- ResNet-50 / ImageNet, HALP-55 (paper/README: 1.957 GFLOPs, 76.47%).
+# Same start: HALP's own pretrained ResNet-50 (model_ckpt/resnet50_full.pth from the HALP Google Drive).
+# Same recipe (HALP configs/exp_configs/rn50_imagenet_prune.yaml): 90 epochs, global batch 1024, SGD m=0.875,
+# lr 1.024 with 8 warmup epochs + cosine, wd 3.0517578125e-05, no wd on BN, label smoothing 0.1, no mixup.
+# HALP's budget is LATENCY (TitanV LUT); ours is MACs -> we match the MACs HALP reached, and measure latency of both.
+# TODO after reproducing HALP: set target_macs to the Torch-Pruning count of HALP's pruned model.
+table: table2_pretrained
+pair: halp
+dataset: imagenet
+arch: resnet50
+method: ndsfw
+pretrained: 0
+init_ckpt: work/third_party/HALP/model_ckpt/resnet50_full.pth   # fetched by bench.runners.halp
+init_format: state_dict
+data_root: /data/imagenet
+workers: 16
+epochs: 90
+batch_size: 1024
+optimizer: sgd
+lr: 1.024
+lr_schedule: warmup_cosine
+warmup_epochs: 8
+momentum: 0.875
+weight_decay: 3.0517578125e-05
+bn_weight_decay: 0.0
+nesterov: 0
+label_smoothing: 0.1
+target_macs: 1.957
+prune_start: 0
+prune_end: 20
+channels_last: 1
+ckpt_every_min: 20
+log_every: 500

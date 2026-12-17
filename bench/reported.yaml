@@ -1,0 +1,66 @@
+# Numbers taken from papers (NOT reproduced). verified=false until checked against the PDF by a human.
+# setting must match the `setting` of our rows in collect.py (dataset_arch@reduction).
+- method: ATO
+  venue: CVPR 2024
+  setting: c10_r56@55.0%
+  base_acc: 93.50
+  acc: 93.74
+  flops_reduction: 55.0
+  source: "arXiv 2403.14729, Tab. 2"
+  protocol_mismatch: "ATO's CIFAR recipe is not in the official code; not matched"
+  verified: false
+- method: ATO
+  venue: CVPR 2024
+  setting: c10_r56@65.3%
+  base_acc: 93.50
+  acc: 93.48
+  flops_reduction: 65.3
+  source: "arXiv 2403.14729, Tab. 2"
+  protocol_mismatch: "as above"
+  verified: false
+- method: ATO
+  venue: CVPR 2024
+  setting: in_r50@55.2%
+  base_acc: 76.13
+  acc: 76.59
+  flops_reduction: 55.2
+  source: "arXiv 2403.14729, Tab. 3"
+  protocol_mismatch: "none intended (to be reproduced with official code)"
+  verified: false
+- method: RLAL
+  venue: CVPR 2024
+  setting: c10_r56@50.0%
+  base_acc: 93.41
+  acc: 93.86
+  flops_reduction: 50.0
+  source: "arXiv 2403.19490, Tab. 1"
+  protocol_mismatch: "200 epochs + fine-tune; own recipe"
+  verified: false
+- method: REPrune
+  venue: AAAI 2024
+  setting: c10_r56@60.4%
+  base_acc: 93.39
+  acc: 93.40
+  flops_reduction: 60.38
+  source: "arXiv 2402.17862, Tab. 2"
+  protocol_mismatch: "own recipe"
+  verified: false
+- method: HALP
+  venue: NeurIPS 2022
+  setting: in_r50@HALP-55
+  base_acc: null
+  acc: 76.47
+  macs_g: 1.957
+  source: "official README (github.com/NVlabs/HALP), RN50-HALP55"
+  protocol_mismatch: "none (to be reproduced with official code)"
+  verified: true
+- method: Flopp
+  venue: arXiv 2026 (2612.18138)
+  setting: c10_r56@20%retained
+  base_acc: 93.53
+  acc: 92.68
+  acc_std: 0.27
+  flops_retained: 20
+  source: "arXiv 2612.18138, Tab. 13 (KD)"
+  protocol_mismatch: "uses knowledge distillation (ours does not); own schedule; prunes coupled residual channels"
+  verified: false

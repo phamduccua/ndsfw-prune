@@ -1,0 +1,20 @@
+# PAIR: DepGraph -- VGG-19 / CIFAR-100 @ 8.84x. Start: official cifar100_vgg19.pth (73.50%). Same schedule as CIFAR-10.
+# TODO after reproducing DepGraph here: replace `speedup` by `target_macs` = MACs DepGraph actually reached.
+table: table2_pretrained
+pair: depgraph
+dataset: cifar100
+arch: vgg19
+method: ndsfw
+pretrained: 1
+epochs: 200
+batch_size: 128
+optimizer: sgd
+lr: 0.01
+lr_schedule: piecewise
+lr_segments: "0:0.01:60,80;100:0.01:160,180"
+weight_decay: 5.0e-4
+nesterov: 0
+speedup: 8.84
+min_frac: 0.02
+prune_start: 0
+prune_end: 40

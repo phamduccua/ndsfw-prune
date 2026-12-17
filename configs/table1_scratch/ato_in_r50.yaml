@@ -1,0 +1,29 @@
+# PAIR: ATO (CVPR'24, official code xidongwu/AutoTrainOnce) -- ResNet-50 / ImageNet, from scratch, no finetuning.
+# Same recipe as ATO's README command: 245 epochs, global batch 1024, AdamW lr 1e-3, wd 5e-2 (also on BN, ATO's
+# default bn_decay=False), 5 warmup epochs + cosine, label smoothing 0.1, mixup(0.2) on smoothed targets.
+# Target: ATO's 55.2% FLOPs reduction (paper Tab.3) -> keep 0.448 of the TOTAL MACs.
+# TODO after reproducing ATO: set target_macs to the Torch-Pruning count of ATO's final model.
+table: table1_scratch
+pair: ato
+dataset: imagenet
+arch: resnet50
+method: ndsfw
+pretrained: 0
+data_root: /data/imagenet
+workers: 16
+epochs: 245
+batch_size: 1024
+optimizer: adamw
+lr: 1.0e-3
+lr_schedule: warmup_cosine
+warmup_epochs: 5
+weight_decay: 5.0e-2
+bn_weight_decay: 5.0e-2
+label_smoothing: 0.1
+mixup_alpha: 0.2
+keep: 0.448
+prune_start: 25
+prune_end: 120
+channels_last: 1
+ckpt_every_min: 20
+log_every: 500

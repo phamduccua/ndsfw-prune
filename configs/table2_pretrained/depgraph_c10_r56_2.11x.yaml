@@ -1,0 +1,21 @@
+# PAIR: DepGraph (CVPR'23, Torch-Pruning group_sl, official code) -- ResNet-56 / CIFAR-10 @ 2.11x
+# Same start (official cifar10_resnet56.pth, 93.53%), same data/normalisation, same total budget (200 epochs =
+# DepGraph's 100 ep sparse learning + 100 ep finetune, lr 0.01, x0.1 at 60/80 in each cycle), batch 128, SGD m=0.9.
+# target_macs = MACs reached by our reproduction of DepGraph (Torch-Pruning counter): 60.17 M.
+table: table2_pretrained
+pair: depgraph
+dataset: cifar10
+arch: resnet56
+method: ndsfw
+pretrained: 1
+epochs: 200
+batch_size: 128
+optimizer: sgd
+lr: 0.01
+lr_schedule: piecewise
+lr_segments: "0:0.01:60,80;100:0.01:160,180"
+weight_decay: 5.0e-4
+nesterov: 0
+target_macs: 0.06017
+prune_start: 0
+prune_end: 40

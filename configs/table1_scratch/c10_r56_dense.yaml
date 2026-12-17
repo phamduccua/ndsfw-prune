@@ -1,0 +1,18 @@
+# Dense reference for the from-scratch CIFAR-10 recipe (same schedule, no pruning).
+# ATO has no CIFAR code: compared with REPORTED numbers (ATO, RLAL, REPrune, OTOv2), whose CIFAR recipes are not
+# identical to ours -> marked "reported, protocol not matched" in the table. Our recipe: 300 epochs (upper end of the
+# from-scratch baselines' budgets), SGD Nesterov m=0.9, lr 0.1 cosine, 1 warmup epoch, wd 5e-4, batch 128.
+table: table1_scratch
+pair: reported
+dataset: cifar10
+arch: resnet56
+method: dense
+pretrained: 0
+epochs: 300
+batch_size: 128
+optimizer: sgd
+lr: 0.1
+lr_schedule: cosine
+warmup_epochs: 1
+weight_decay: 5.0e-4
+nesterov: 1

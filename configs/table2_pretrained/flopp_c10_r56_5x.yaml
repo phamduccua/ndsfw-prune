@@ -1,0 +1,22 @@
+# PAIR: Flopp (arXiv 2612.18138, no code -> reported numbers) -- ResNet-56 / CIFAR-10, 20% FLOPs retained (5x).
+# Same start (DepGraph's cifar10_resnet56.pth, 93.53%, as stated by Flopp), same total budget (200 epochs on CIFAR).
+# Flopp's own lr schedule / optimizer are not reproduced (no code); we use the DepGraph schedule. Compare with
+# Flopp's CE (no-KD) numbers. NOTE: 20x (5% retained) is not reachable when only internal channels are pruned.
+table: table2_pretrained
+pair: flopp
+dataset: cifar10
+arch: resnet56
+method: ndsfw
+pretrained: 1
+epochs: 200
+batch_size: 128
+optimizer: sgd
+lr: 0.01
+lr_schedule: piecewise
+lr_segments: "0:0.01:60,80;100:0.01:160,180"
+weight_decay: 5.0e-4
+nesterov: 0
+target_macs: 0.025423
+min_frac: 0.02
+prune_start: 0
+prune_end: 40

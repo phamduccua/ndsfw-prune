@@ -1,0 +1,21 @@
+# ResNet-56 / CIFAR-10 from scratch @ 55.0% FLOPs reduction (= ATO's reported CIFAR point, paper Tab.2).
+# ATO has no CIFAR code: compared with REPORTED numbers (ATO, RLAL, REPrune, OTOv2), whose CIFAR recipes are not
+# identical to ours -> marked "reported, protocol not matched" in the table. Our recipe: 300 epochs (upper end of the
+# from-scratch baselines' budgets), SGD Nesterov m=0.9, lr 0.1 cosine, 1 warmup epoch, wd 5e-4, batch 128.
+table: table1_scratch
+pair: reported
+dataset: cifar10
+arch: resnet56
+method: ndsfw
+pretrained: 0
+epochs: 300
+batch_size: 128
+optimizer: sgd
+lr: 0.1
+lr_schedule: cosine
+warmup_epochs: 1
+weight_decay: 5.0e-4
+nesterov: 1
+keep: 0.45
+prune_start: 5
+prune_end: 120
