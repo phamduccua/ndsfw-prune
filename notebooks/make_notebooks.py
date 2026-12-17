@@ -40,6 +40,26 @@ print('HF user:', whoami(token=os.environ['HF_TOKEN'])['name'])
 ]
 
 
+FAST_CIFAR = code('''
+# Fast CIFAR download: 16 parallel connections (cs.toronto.edu is slow per connection).
+# torchvision verifies the official md5 afterwards, so the file is checked exactly as with its own downloader.
+import os, subprocess
+URLS = {"cifar10": "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz",
+        "cifar100": "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"}
+os.makedirs("/content/data/torchdata", exist_ok=True)
+if subprocess.run("which aria2c", shell=True, capture_output=True).returncode != 0:
+    !apt-get -qq install -y aria2 > /dev/null
+for name in CIFAR:
+    f = "/content/data/torchdata/" + URLS[name].rsplit("/", 1)[1]
+    if not os.path.exists(f):
+        !aria2c -q -x 16 -s 16 -k 1M -d /content/data/torchdata {URLS[name]}
+import torchvision
+for name in CIFAR:
+    cls = torchvision.datasets.CIFAR10 if name == "cifar10" else torchvision.datasets.CIFAR100
+    cls("/content/data/torchdata", train=True, download=True); cls("/content/data/torchdata", train=False, download=True)
+print("CIFAR ready:", CIFAR)
+''')
+
 PARAMS_COMMON = '''REPO_URL = "https://github.com/<your-github-user>/ndsfw-prune.git"
 HF_REPO  = "phamcua/ndsfw-runs"          # private model repo (created automatically)
 '''
@@ -52,10 +72,11 @@ NOTEBOOKS = {
         params=PARAMS_COMMON + '''CONFIGS  = ["configs/table2_pretrained/depgraph_c10_r56_2.11x.yaml",
             "configs/table2_pretrained/depgraph_c10_r56_2.55x.yaml"]
 SEEDS    = [0, 1, 2]
-EXTRA    = ""                                   # extra CLI overrides for ndsfw.train
+EXTRA    = "--on_mismatch overwrite"            # replace runs made by an older method version; resume identical ones
 IMAGENET_DIR = "/content/imagenet"
 ''',
         imagenet='any("_in_" in c for c in CONFIGS)',
+        cifar='import yaml\nCIFAR = sorted({yaml.safe_load(open(c))["dataset"] for c in CONFIGS} - {"imagenet"})',
         run='''
 import yaml
 from huggingface_hub import hf_hub_download
@@ -76,6 +97,7 @@ for cfg in CONFIGS:
         params=PARAMS_COMMON + '''SETTINGS = ["c10_r56_2.11x", "c10_r56_2.55x"]
 SEEDS    = [0, 1, 2]
 ''',
+        cifar='CIFAR = sorted({"cifar100" if s.startswith("c100") else "cifar10" for s in SETTINGS})',
         run='''
 for st in SETTINGS:
     for s in SEEDS:
@@ -89,6 +111,7 @@ for st in SETTINGS:
               'finish.hdf5` in the HF repo; pass it to the ND-SFW pair with `--init_ckpt`.',
         params=PARAMS_COMMON + '''SEEDS = [0, 1, 2]
 ''',
+        cifar='CIFAR = ["cifar10"]',
         run='''
 for s in SEEDS:
     print(f"===== ResRep seed {s}")
@@ -134,6 +157,10 @@ def build(name, d):
                 'interrupted ones resume from the Hugging Face copy).'),
              code('# ======================= edit here =======================\n' + d['params'] +
                   '# =========================================================')] + SETUP
+    if d.get('cifar'):
+        fc = dict(FAST_CIFAR)
+        fc['source'] = [d['cifar'] + '\n'] + FAST_CIFAR['source']
+        cells.append(fc)
     if d.get('imagenet'):
         cells.append(code('# ImageNet-1k -> local ImageFolder (gated HF dataset ILSVRC/imagenet-1k must be accepted; '
                           '~150 GB disk; resumable)\n'

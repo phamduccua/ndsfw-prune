@@ -15,7 +15,10 @@ Support      : S_{t+1} ⊆ S_t; every `shrink_every` steps the channels with the
 Drain        : channels outside S_t receive s_c = 0, so ||x_c|| decays as (1-gamma)^n; gamma is held at gamma0
                until T_end + L with L = ceil(ln(tau/eps)/gamma0), which guarantees every channel dropped from
                the support reaches ||x_c|| <= eps (then it is removed: x_c := 0, channel cut).
-After T_end  : only drained (out-of-support) channels are removed, so the final cost equals cost(S) <= budget.
+Removal      : with natural_death='never' (default) a channel is removed ONLY after it has been dropped from the
+               support and drained (||x_c|| <= eps), so the pace of pruning is set by the nested budget schedule and
+               the final cost equals cost(S) <= budget exactly. natural_death='before_end' (v6 behaviour, kept for the
+               ablation) also removes in-support channels whose norm falls below eps before T_end.
 """
 import math
 import numpy as np
@@ -131,8 +134,8 @@ class NDSFW:
             gn = torch.sqrt(bn.weight ** 2 + bn.bias ** 2)
             self.stats['max_norm'] = max(self.stats['max_norm'], float(gn.max()))
             dead = self.alive[u] & (gn <= cfg.fw_eps)
-            if after_end:
-                dead &= ~self.S[u]          # after T_end only drained (out-of-support) channels are removed
+            if getattr(cfg, 'natural_death', 'never') == 'never' or after_end:
+                dead &= ~self.S[u]          # only drained (out-of-support) channels are removed
             room = int(self.alive[u].sum()) - self.min_ch[u]
             nd = int(dead.sum())
             if nd > room:                   # never shrink a unit below its minimum width

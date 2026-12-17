@@ -107,7 +107,21 @@ Regenerate the notebooks after editing them with `python notebooks/make_notebook
   verified locally.
 - Without `--deterministic`, cuDNN autotuning makes runs differ at the noise level.
 
+## Re-running after a method change
+A run with an existing name is resumed only if its checkpoint was produced with **identical settings**
+(bookkeeping options excepted). Otherwise training stops with an error. Pass `--on_mismatch overwrite` to delete
+the old run (locally and in the HF repo) and start fresh. This is safe to keep on across Colab restarts, since
+identical runs are still resumed. `--overwrite 1` always starts fresh.
+
 ## Known limitations / deviations (please read before comparing numbers)
+- **Channel removal rule (`natural_death`).** Default `never`: a channel is removed only after the support
+  schedule has dropped it and it has drained, so the nested budget schedule sets the pace and the final budget
+  is met exactly.
+  - `before_end` is the earlier behaviour, kept for the ablation. It also removed in-support channels whose BN
+    norm fell below ε before T_end.
+  - From a pretrained model this made pruning run ahead of the schedule, driven by κ rather than by the budget.
+    The first Colab run showed this: at epoch 17 the FLOPs fraction was 0.49 vs a schedule of 0.56, with
+    `cut_drained` = 0.
 - **Prunable channels are the inner channels of residual blocks.** For ResNets, the conv1→conv2 channels in
   BasicBlocks, and conv1→conv2→conv3 in Bottlenecks. For VGG, every conv. Residual-stream widths are not
   pruned, whereas DepGraph also prunes coupled residual channels.

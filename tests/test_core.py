@@ -151,6 +151,21 @@ def test_resrep_conversion_names():
         assert not missing and not unexpected
 
 
+def test_natural_death_modes():
+    for mode, expect_cut in (('never', False), ('before_end', True)):
+        m, units, cost = _setup('resnet56', 'cifar10')
+        m.train()
+        pr = NDSFW(m, units, cost, cfg(natural_death=mode), 'cpu')
+        with torch.no_grad():                       # one in-support channel with a tiny BN norm
+            pr.bns[5].weight[3] = 1e-4; pr.bns[5].bias[3] = 0.0
+        torch.nn.functional.cross_entropy(m(torch.randn(4, 3, 32, 32)), torch.tensor([0, 1, 2, 3])).backward()
+        pr.bns[5].weight.grad[3] = 0; pr.bns[5].bias.grad[3] = 0   # LMO gives it no mass -> it stays tiny
+        pr.step(gamma=0.01, after_end=False)
+        assert (not bool(pr.alive[5][3])) == expect_cut, mode
+        if not expect_cut:
+            assert bool(pr.S[5][3]), mode               # still in the support, untouched
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

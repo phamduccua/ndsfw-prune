@@ -31,6 +31,14 @@ class HubSync:
                           local_dir=os.path.dirname(os.path.abspath(self.run_dir)), token=self.api.token)
         return os.path.exists(os.path.join(self.run_dir, 'ckpt', 'latest.pt'))
 
+    def delete_remote(self):
+        """Delete <run_name>/ from the Hub repo (used by --overwrite 1)."""
+        files = [f for f in self.api.list_repo_files(self.repo_id) if f.startswith(self.run_name + '/')]
+        if files:
+            self.api.delete_folder(path_in_repo=self.run_name, repo_id=self.repo_id,
+                                   commit_message=f'{self.run_name}: overwrite (delete previous run)')
+            print(f'# hub: deleted {self.repo_id}/{self.run_name} ({len(files)} files)', flush=True)
+
     def push(self, force=False, blocking=False, message=None):
         now = time.time()
         if not force and now - self.last < self.every:

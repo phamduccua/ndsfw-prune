@@ -89,6 +89,10 @@ def get_args(argv=None):
     p.add_argument('--fw_eps', type=float, default=0.02)
     p.add_argument('--freq_decay', type=float, default=0.999)
     p.add_argument('--fw_warmup', type=int, default=1, help='ramp gamma over the first epoch')
+    p.add_argument('--natural_death', default='never', choices=['never', 'before_end'],
+                   help='never: remove a channel only after it left the support and drained (budget schedule '
+                   'controls pruning, exact final budget); before_end: also remove in-support channels whose norm '
+                   'falls below fw_eps before T_end (v6 behaviour; ablation only)')
     # bookkeeping
     p.add_argument('--out_dir', default='./runs')
     p.add_argument('--run_name', default=None)
@@ -101,6 +105,13 @@ def get_args(argv=None):
     p.add_argument('--hub_repo', default=None, help='HF model repo for results/weights (private)')
     p.add_argument('--hub_every_min', type=float, default=30.0)
     p.add_argument('--hub_squash_every', type=int, default=20)
+    p.add_argument('--overwrite', type=int, default=0,
+                   help='1 = discard any existing run with this name (local dir AND its folder in --hub_repo) and start '
+                   'from scratch. Needed after changing the method/config of an existing run name.')
+    p.add_argument('--on_mismatch', default='error', choices=['error', 'overwrite'],
+                   help='an existing checkpoint made with DIFFERENT settings: error (default) or overwrite = delete it '
+                   '(local + Hub) and start fresh. Checkpoints with identical settings are always resumed, so '
+                   '"overwrite" is safe to keep on across Colab restarts.')
     p.add_argument('--max_steps_per_epoch', type=int, default=0, help='debug only')
     p.add_argument('--check_compact', type=int, default=0, help='assert outputs unchanged by surgery')
     p.add_argument('--deterministic', type=int, default=0, help='bit-reproducible runs (slower cuDNN algorithms)')
@@ -125,6 +136,12 @@ def get_args(argv=None):
             f'{args.dataset}_{args.arch}_{args.method}_k{args.keep:.3f}'
         args.run_name = f'{stem}_s{args.seed}'
     return args
+
+
+# options that do not change the experiment (allowed to differ when resuming)
+BOOKKEEPING = {'config', 'data_root', 'workers', 'out_dir', 'run_name', 'resume', 'ckpt_every_min', 'eval_every',
+               'log_every', 'hub_repo', 'hub_every_min', 'hub_squash_every', 'max_steps_per_epoch', 'check_compact',
+               'debug_stop_step', 'overwrite', 'on_mismatch', 'init_ckpt', 'table', 'pair'}
 
 
 # =============================================================================== schedules
@@ -246,11 +263,17 @@ def main(argv=None):
     ckpt_path = os.path.join(run_dir, 'ckpt', 'latest.pt')
     hub = None
     if is_main:
+        if a.overwrite and os.path.exists(run_dir):
+            import shutil
+            shutil.rmtree(run_dir)
+            print(f'# overwrite: removed local {run_dir}', flush=True)
         os.makedirs(run_dir, exist_ok=True)
         if a.hub_repo:
             from .hub import HubSync
             hub = HubSync(a.hub_repo, a.run_name, run_dir, every_min=a.hub_every_min, squash_every=a.hub_squash_every)
-            if a.resume == 'auto' and not os.path.exists(ckpt_path):
+            if a.overwrite:
+                hub.delete_remote()
+            elif a.resume == 'auto' and not os.path.exists(ckpt_path):
                 print(f'# hub: pulled checkpoint = {hub.pull()}', flush=True)
     if world > 1:
         dist.barrier()
@@ -289,6 +312,27 @@ def main(argv=None):
     if a.resume == 'auto' and os.path.exists(ckpt_path):
         ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
         assert ck['arch'] == a.arch and ck['dataset'] == a.dataset and ck['method'] == a.method
+        # never silently continue a run that was produced by a different method/config
+        diff = {k: (ck['args'].get(k), v) for k, v in vars(a).items()
+                if k not in BOOKKEEPING and ck['args'].get(k) != v}
+        if diff and a.on_mismatch == 'error':
+            raise SystemExit(f'checkpoint {ckpt_path} was made with different settings {diff}. Use '
+                             f'--on_mismatch overwrite (or --overwrite 1) to discard it (also on the Hub), '
+                             f'or a different --run_name.')
+        if diff:
+            print(f'# on_mismatch=overwrite: discarding previous run with different settings {diff}', flush=True)
+            if is_main:
+                import shutil
+                if hub:
+                    hub.delete_remote()
+                shutil.rmtree(run_dir, ignore_errors=True)
+                os.makedirs(run_dir, exist_ok=True)
+            if world > 1:
+                dist.barrier()
+            ck = None
+    else:
+        ck = None
+    if ck is not None:
         resize_to_widths(model, units, ck['widths'])
         model.load_state_dict(ck['model'])
         model.to(dev)
