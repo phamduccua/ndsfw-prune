@@ -166,6 +166,20 @@ def test_natural_death_modes():
             assert bool(pr.S[5][3]), mode               # still in the support, untouched
 
 
+def test_coupled_rho_schedule():
+    from ndsfw.train import get_args, Schedules
+    a = get_args(['--config', os.path.join(os.path.dirname(__file__), '..', 'configs', 'table2_pretrained',
+                                           'depgraph_c10_r56_2.11x.yaml'), '--fw_rho_schedule', 'coupled'])
+    S = Schedules(a, 390)
+    rho = [S.rho(t) for t in range(S.total)]
+    assert rho[0] == a.fw_rho and abs(rho[-1] - a.fw_rho_max) < 1e-9
+    assert all(r2 >= r1 - 1e-12 for r1, r2 in zip(rho, rho[1:]))                       # non-decreasing
+    assert all(rho[t + 1] * (1 - rho[t]) <= (1 - rho[t + 1]) + 1e-15 for t in range(S.total - 1))  # theorem
+    a2 = get_args(['--config', os.path.join(os.path.dirname(__file__), '..', 'configs', 'table2_pretrained',
+                                            'depgraph_c10_r56_2.11x.yaml')])
+    assert Schedules(a2, 390).rho(1000) == a2.fw_rho                                    # const = old behaviour
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

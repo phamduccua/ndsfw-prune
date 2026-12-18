@@ -89,14 +89,15 @@ class NDSFW:
 
     # ------------------------------------------------------------------ Frank-Wolfe step
     @torch.no_grad()
-    def step(self, gamma, after_end):
+    def step(self, gamma, after_end, rho=None):
         cfg = self.cfg
+        rho = cfg.fw_rho if rho is None else rho           # momentum of the gradient estimator (may vary)
         norms = []
         for u, bn in enumerate(self.bns):
             if bn.weight.grad is None:
                 norms.append(torch.zeros_like(self.mg[u])); continue
-            self.mg[u].mul_(cfg.fw_rho).add_(bn.weight.grad, alpha=1 - cfg.fw_rho)
-            self.mb[u].mul_(cfg.fw_rho).add_(bn.bias.grad, alpha=1 - cfg.fw_rho)
+            self.mg[u].mul_(rho).add_(bn.weight.grad, alpha=1 - rho)
+            self.mb[u].mul_(rho).add_(bn.bias.grad, alpha=1 - rho)
             norms.append(torch.sqrt(self.mg[u] ** 2 + self.mb[u] ** 2))
 
         if cfg.budget == 'layer':

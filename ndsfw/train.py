@@ -45,6 +45,8 @@ def get_args(argv=None):
                    help='CIFAR normalisation: default = Torch-Pruning stats; half = (0.5, 0.5) as in ResRep')
     p.add_argument('--data_root', default='./data')
     p.add_argument('--val_size', type=int, default=0, help='CIFAR: hold out N training images for tuning')
+    p.add_argument('--eval_test', type=int, default=1,
+                   help='0 = never evaluate on the test set (hyper-parameter selection runs stay blind to test)')
     p.add_argument('--workers', type=int, default=8)
     p.add_argument('--seed', type=int, default=0)
     # optimisation of the non-FW parameters
@@ -85,7 +87,13 @@ def get_args(argv=None):
     p.add_argument('--fw_lr', type=float, default=0.003, help='gamma_0')
     p.add_argument('--fw_tau', type=float, default=5.0)
     p.add_argument('--fw_kfrac', type=float, default=0.5)
-    p.add_argument('--fw_rho', type=float, default=0.9)
+    p.add_argument('--fw_rho', type=float, default=0.9, help='momentum of the gradient estimator d (rho_0)')
+    p.add_argument('--fw_rho_schedule', default='const', choices=['const', 'coupled'],
+                   help='const: rho_t = fw_rho. coupled: 1 - rho_t = (1 - fw_rho) * (gamma_t/gamma_0)^fw_rho_power '
+                   '(gamma_t without warm-up), capped at fw_rho_max, so that rho_t -> 1 as gamma_t -> 0 '
+                   '(needed for exact convergence, see ndsfw-theory/Momentum.lean)')
+    p.add_argument('--fw_rho_power', type=float, default=2.0 / 3.0)
+    p.add_argument('--fw_rho_max', type=float, default=0.999)
     p.add_argument('--fw_eps', type=float, default=0.02)
     p.add_argument('--freq_decay', type=float, default=0.999)
     p.add_argument('--fw_warmup', type=int, default=1, help='ramp gamma over the first epoch')
@@ -141,7 +149,12 @@ def get_args(argv=None):
 # options that do not change the experiment (allowed to differ when resuming)
 BOOKKEEPING = {'config', 'data_root', 'workers', 'out_dir', 'run_name', 'resume', 'ckpt_every_min', 'eval_every',
                'log_every', 'hub_repo', 'hub_every_min', 'hub_squash_every', 'max_steps_per_epoch', 'check_compact',
-               'debug_stop_step', 'overwrite', 'on_mismatch', 'init_ckpt', 'table', 'pair'}
+               'debug_stop_step', 'overwrite', 'on_mismatch', 'init_ckpt', 'table', 'pair', 'eval_test'}
+
+
+# options introduced after runs were started: a checkpoint without the key was produced with this value
+# (natural_death is deliberately NOT listed: checkpoints without it used the old removal rule)
+LEGACY_DEFAULTS = {'fw_rho_schedule': 'const', 'fw_rho_power': 2.0 / 3.0, 'fw_rho_max': 0.999}
 
 
 # =============================================================================== schedules
@@ -153,6 +166,7 @@ class Schedules:
         self.t_end = int(a.prune_end * spe)
         self.L = math.ceil(math.log(a.fw_tau / a.fw_eps) / a.fw_lr)
         self.t_const_end = self.t_end + self.L
+        self._kappa = None
         self.segments = []
         if a.lr_schedule == 'piecewise':
             for seg in a.lr_segments.split(';'):
@@ -180,6 +194,30 @@ class Schedules:
         if t <= self.t_const_end:
             return a.fw_lr
         return a.fw_lr * 0.5 * (1 + math.cos(math.pi * (t - self.t_const_end) / (self.total - self.t_const_end)))
+
+    def gamma_nowarm(self, t):
+        a = self.a
+        if t <= self.t_const_end:
+            return a.fw_lr
+        return a.fw_lr * 0.5 * (1 + math.cos(math.pi * (t - self.t_const_end) / (self.total - self.t_const_end)))
+
+    def rho(self, t):
+        a = self.a
+        if a.fw_rho_schedule == 'const':
+            return a.fw_rho
+        if self._kappa is None:
+            # kappa_t = 1 - rho_t = max(target_t, kappa_{t-1}/(1+kappa_{t-1}), 1 - rho_max): the middle term enforces
+            # the "slow decay" condition rho_{t+1}(1-rho_t) <= 1-rho_{t+1} required by the convergence theorem
+            # (ndsfw-theory/Momentum.lean, noise_second_moment_tv) at every step.
+            kap, prev = [], None
+            for s in range(self.total + 1):
+                r = max(0.0, self.gamma_nowarm(s) / a.fw_lr)
+                k = max((1.0 - a.fw_rho) * r ** a.fw_rho_power, 1.0 - a.fw_rho_max)
+                if prev is not None:
+                    k = max(k, prev / (1.0 + prev))
+                kap.append(k); prev = k
+            self._kappa = kap
+        return 1.0 - self._kappa[min(t, self.total)]
 
     def budget(self, t):
         a = self.a
@@ -313,8 +351,8 @@ def main(argv=None):
         ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
         assert ck['arch'] == a.arch and ck['dataset'] == a.dataset and ck['method'] == a.method
         # never silently continue a run that was produced by a different method/config
-        diff = {k: (ck['args'].get(k), v) for k, v in vars(a).items()
-                if k not in BOOKKEEPING and ck['args'].get(k) != v}
+        old = {**LEGACY_DEFAULTS, **ck['args']}
+        diff = {k: (old.get(k), v) for k, v in vars(a).items() if k not in BOOKKEEPING and old.get(k) != v}
         if diff and a.on_mismatch == 'error':
             raise SystemExit(f'checkpoint {ckpt_path} was made with different settings {diff}. Use '
                              f'--on_mismatch overwrite (or --overwrite 1) to discard it (also on the Hub), '
@@ -402,12 +440,12 @@ def main(argv=None):
             loss.backward()
             opt.step(sch.lr(t))
             if pruner is not None:
-                pruner.step(sch.gamma(t), after_end=t >= sch.t_end)
+                pruner.step(sch.gamma(t), after_end=t >= sch.t_end, rho=sch.rho(t))
             t += 1
             run_loss += loss.detach() * y.numel(); run_correct += (out.argmax(1) == y).sum(); run_n += y.numel()
             if is_main and a.log_every and t % a.log_every == 0:
                 print(f'step {t}/{sch.total} ep {epoch} loss {float(run_loss) / max(run_n, 1):.4f} '
-                      f'lr {sch.lr(t):.5f} gamma {sch.gamma(t):.5f} budget {sch.budget(t):.3f} '
+                      f'lr {sch.lr(t):.5f} gamma {sch.gamma(t):.5f} rho {sch.rho(t):.4f} budget {sch.budget(t):.3f} '
                       f'{(time.time() - tic):.0f}s', flush=True)
             if a.debug_stop_step and t == a.debug_stop_step:
                 save_ckpt()
@@ -442,17 +480,18 @@ def main(argv=None):
         train_seconds += time.time() - ep_t0
         tr_loss, tr_correct, tr_n = all_sum([float(run_loss), float(run_correct), float(run_n)], world)
         rec = dict(epoch=epoch, step=t, train_loss=tr_loss / max(tr_n, 1), train_acc=100 * tr_correct / max(tr_n, 1),
-                   lr=sch.lr(t - 1), gamma=sch.gamma(t - 1), budget=sch.budget(t - 1),
+                   lr=sch.lr(t - 1), gamma=sch.gamma(t - 1), rho=sch.rho(t - 1), budget=sch.budget(t - 1),
                    epoch_time=time.time() - ep_t0)
         widths = unit_widths(model, units)
         rec.update(flops_frac=cost.flops(widths) / F0, params_frac=cost.params(widths) / P0)
         if pruner is not None:
             rec.update(pruner.summary())
         if (epoch + 1) % a.eval_every == 0 or t >= sch.total:
-            rec['test_acc'], rec['test_loss'] = evaluate(model, data, 'test', world)
+            if a.eval_test:
+                rec['test_acc'], rec['test_loss'] = evaluate(model, data, 'test', world)
             if data.Xva is not None:
                 rec['val_acc'], _ = evaluate(model, data, 'val', world)
-            if rec['test_acc'] is not None and rec['test_acc'] > best['acc']:
+            if rec.get('test_acc') is not None and rec['test_acc'] > best['acc']:
                 best = dict(acc=rec['test_acc'], epoch=epoch)
         if is_main:
             print(json.dumps(rec), flush=True)
@@ -463,7 +502,7 @@ def main(argv=None):
 
     # ---------------- final ----------------
     widths = unit_widths(model, units)
-    test_acc, test_loss = evaluate(model, data, 'test', world)
+    test_acc, test_loss = evaluate(model, data, 'test', world) if a.eval_test else (None, None)
     val_acc = evaluate(model, data, 'val', world)[0] if data.Xva is not None else None
     tpF, tpP = tp_count(model, insz, dev)
     if is_main:

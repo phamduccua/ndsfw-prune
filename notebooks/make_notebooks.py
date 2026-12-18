@@ -205,6 +205,10 @@ local = snapshot_download(HF_REPO, allow_patterns=["*/final.json", "bench_result
 from IPython.display import Markdown, display
 display(Markdown(open("/content/TABLES.md").read()))
 '''),
+    code('''
+# hyper-parameter selection runs (configs/tuning): VALIDATION accuracy only
+!python bench/tuning_summary.py --runs /content/hub_results
+'''),
 ]
 
 

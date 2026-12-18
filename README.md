@@ -107,6 +107,19 @@ Regenerate the notebooks after editing them with `python notebooks/make_notebook
   verified locally.
 - Without `--deterministic`, cuDNN autotuning makes runs differ at the noise level.
 
+## Hyper-parameter selection (validation split, blind to test)
+`configs/tuning/` holds four configs: ρ schedule `const|coupled` × τ ∈ {5, 2}, all on the DepGraph 2.11× protocol.
+- They use `val_size: 5000`, i.e. 45k images for training and 5k held out from the TRAIN set.
+- They use `eval_test: 0`, so the test set is never evaluated.
+
+Run them like any config, then read `python bench/tuning_summary.py --runs runs` (or `--hub_repo …`), which
+reports validation accuracy only. Apply the selected setting to **all** Table 1/2 configs, then rerun those.
+
+**FW momentum schedule.** `--fw_rho_schedule coupled` sets
+$1-\rho_t=(1-\rho_0)(\gamma_t/\gamma_0)^{2/3}$, capped at `fw_rho_max`. It also enforces the slow-decay
+condition required by the convergence theorem (`ndsfw-theory/Momentum.lean`). The default `const` keeps
+ρ = `fw_rho`.
+
 ## Re-running after a method change
 A run with an existing name is resumed only if its checkpoint was produced with **identical settings**
 (bookkeeping options excepted). Otherwise training stops with an error. Pass `--on_mismatch overwrite` to delete

@@ -1,0 +1,23 @@
+# HYPER-PARAMETER SELECTION on a held-out split (45k train / 5k val from the CIFAR-10 TRAIN set).
+# Select by val_acc_last only; never look at test accuracy for this choice. Protocol = DepGraph 2.11x pair.
+pair: depgraph
+dataset: cifar10
+arch: resnet56
+method: ndsfw
+pretrained: 1
+epochs: 200
+batch_size: 128
+optimizer: sgd
+lr: 0.01
+lr_schedule: piecewise
+lr_segments: "0:0.01:60,80;100:0.01:160,180"
+weight_decay: 5.0e-4
+nesterov: 0
+target_macs: 0.06017
+prune_start: 0
+prune_end: 40
+table: tuning
+val_size: 5000
+fw_rho_schedule: const
+fw_tau: 2
+eval_test: 0
